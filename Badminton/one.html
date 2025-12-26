@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>AI 高精细粒子星河 - 45° 纯白羽毛球</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: 'Segoe UI', sans-serif; }
+        #container { width: 100vw; height: 100vh; }
+        #ui-overlay {
+            position: absolute; top: 30px; left: 30px; color: white;
+            pointer-events: none; text-shadow: 0 2px 15px rgba(255,255,255,0.3);
+            z-index: 10;
+        }
+        .status { font-size: 14px; opacity: 0.6; margin-top: 8px; letter-spacing: 1px; }
+        #video-container {
+            position: absolute; bottom: 30px; right: 30px;
+            width: 180px; height: 135px; border-radius: 15px;
+            overflow: hidden; border: 1px solid rgba(255,255,255,0.3);
+            transform: scaleX(-1); box-shadow: 0 0 20px rgba(0,0,0,0.5);
+        }
+        video { width: 100%; height: 100%; object-fit: cover; }
+        #loader {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            color: white; text-align: center; transition: opacity 0.8s; z-index: 20;
+        }
+        .btn-start {
+            padding: 15px 35px; background: rgba(255,255,255,0.9); color: black; border: none;
+            border-radius: 40px; cursor: pointer; font-weight: bold; font-size: 16px;
+            transition: all 0.3s; box-shadow: 0 0 20px rgba(255,255,255,0.2);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="loader">
+        <h1 style="font-weight: 200; letter-spacing: 5px;">CRYSTAL GALAXY</h1>
+        <p style="opacity: 0.7;">张开手掌：扩张并显现晶体雪花</p>
+        <button class="btn-start" id="startBtn">进入交互系统</button>
+    </div>
+
+    <div id="ui-overlay">
+        <div style="font-size: 28px; font-weight: 200; letter-spacing: 4px;">HD SHUTTLECOCK</div>
+        <div class="status" id="gesture-status">INITIALIZING...</div>
+    </div>
+
+    <div id="video-container">
+        <video id="input_video"></video>
+    </div>
+
+    <div id="container"></div>
+
+    <script src="https://cdn.jsdelivr.net/npm/three@0.152.0/build/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+    <script>
+        let scene, camera, renderer, galaxyPoints, shuttlecockGroup;
+        let shuttlecockMaterial, headMaterial;
+        let handOpenRatio = 0;
+        let targetScale = 1;
+        let currentScale = 1;
+
+        const GALAXY_COUNT = 40000;
+        const FEATHER_COUNT = 16;
+        const POINTS_PER_FEATHER = 2500; // 大幅增加每根羽毛的粒子数
+
+        function createSnowflakeTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 64; canvas.height = 64;
+            const ctx = canvas.getContext('2d');
+            ctx.strokeStyle = 'white';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.translate(32, 32);
+            for (let i = 0; i < 6; i++) {
+                ctx.moveTo(0, 0); ctx.lineTo(0, -28);
+                ctx.moveTo(0, -15); ctx.lineTo(8, -22);
+                ctx.moveTo(0, -15); ctx.lineTo(-8, -22);
+                ctx.rotate(Math.PI / 3);
+            }
+            ctx.stroke();
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function initScene() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 1, 4000);
+            camera.position.z = 500;
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            document.getElementById('container').appendChild(renderer.domElement);
+
+            createGalaxy();
+            createShuttlecock();
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function createGalaxy() {
+            const geometry = new THREE.BufferGeometry();
+            const positions = new Float32Array(GALAXY_COUNT * 3);
+            const colors = new Float32Array(GALAXY_COUNT * 3);
+
+            for (let i = 0; i < GALAXY_COUNT; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const radius = Math.pow(Math.random(), 2) * 1000;
+                const spin = radius * 0.008;
+                positions[i * 3] = Math.cos(angle + spin) * radius;
+                positions[i * 3 + 1] = (Math.random() - 0.5) * (radius * 0.4);
+                positions[i * 3 + 2] = Math.sin(angle + spin) * radius;
+
+                const mix = Math.random();
+                colors[i * 3] = 0.8; colors[i * 3 + 1] = 0.9; colors[i * 3 + 2] = 1.0;
+            }
+
+            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+            const material = new THREE.PointsMaterial({
+                size: 2,
+                map: createSnowflakeTexture(),
+                vertexColors: true,
+                transparent: true,
+                opacity: 0.5,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false
+            });
+
+            galaxyPoints = new THREE.Points(geometry, material);
+            scene.add(galaxyPoints);
+        }
+
+        function createShuttlecock() {
+            shuttlecockGroup = new THREE.Group();
+            
+            // 1. 高密度球头
+            const headRadius = 16;
+            const headGeom = new THREE.SphereGeometry(headRadius, 60, 60, 0, Math.PI * 2, 0, Math.PI / 2);
+            headMaterial = new THREE.PointsMaterial({ 
+                color: 0xffffff, 
+                size: 1.8, 
+                transparent: true, 
+                opacity: 0.9,
+                blending: THREE.AdditiveBlending 
+            });
+            const headPoints = new THREE.Points(headGeom, headMaterial);
+            headPoints.rotation.x = Math.PI;
+            headPoints.position.y = -40;
+            shuttlecockGroup.add(headPoints);
+
+            // 2. 高密度羽毛
+            shuttlecockMaterial = new THREE.PointsMaterial({ 
+                color: 0xffffff, 
+                size: 1.2, 
+                transparent: true, 
+                opacity: 0.7,
+                blending: THREE.AdditiveBlending 
+            });
+
+            const spreadAngle = 0.38;
+            const featherHeight = 85;
+
+            for (let i = 0; i < FEATHER_COUNT; i++) {
+                const angle = (i / FEATHER_COUNT) * Math.PI * 2;
+                const featherGeom = new THREE.BufferGeometry();
+                const fPos = [];
+                
+                for (let j = 0; j < POINTS_PER_FEATHER; j++) {
+                    const t = j / POINTS_PER_FEATHER;
+                    let x = 0, y = t * featherHeight, z = 0;
+
+                    if (t > 0.15) {
+                        // 羽片：使用更紧密的分布函数
+                        const vaneWidth = Math.pow(t - 0.15, 0.4) * 18;
+                        // 增加中心聚集度，使羽毛看起来更实
+                        const dist = (Math.random() - 0.5) + (Math.random() - 0.5); 
+                        x += dist * vaneWidth;
+                        z += (Math.random() - 0.5) * 4;
+                    } else {
+                        // 羽轴：更粗更实
+                        x += (Math.random() - 0.5) * 2.5;
+                    }
+                    fPos.push(x, y, z);
+                }
+                
+                featherGeom.setAttribute('position', new THREE.Float32BufferAttribute(fPos, 3));
+                const feather = new THREE.Points(featherGeom, shuttlecockMaterial);
+                
+                const pivot = new THREE.Group();
+                pivot.position.y = -40;
+                feather.position.x = headRadius - 4;
+                feather.rotation.z = -spreadAngle; 
+                
+                pivot.add(feather);
+                pivot.rotation.y = angle;
+                shuttlecockGroup.add(pivot);
+            }
+
+            // 45度斜向
+            shuttlecockGroup.rotation.z = Math.PI * 0.25; 
+            shuttlecockGroup.rotation.x = Math.PI * 0.1;
+
+            scene.add(shuttlecockGroup);
+        }
+
+        function initHandTracking() {
+            const videoElement = document.getElementById('input_video');
+            const statusText = document.getElementById('gesture-status');
+
+            const hands = new Hands({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+            });
+
+            hands.setOptions({
+                maxNumHands: 1,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.7,
+                minTrackingConfidence: 0.7
+            });
+
+            hands.onResults((results) => {
+                if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                    const landmarks = results.multiHandLandmarks[0];
+                    const thumb = landmarks[4];
+                    const index = landmarks[8];
+                    const dist = Math.sqrt(Math.pow(thumb.x - index.x, 2) + Math.pow(thumb.y - index.y, 2));
+
+                    handOpenRatio = Math.min(Math.max((dist - 0.05) / 0.25, 0), 1);
+                    targetScale = 0.6 + handOpenRatio * 5.5;
+                    statusText.innerText = handOpenRatio > 0.5 ? "STATUS: EXPANDING" : "STATUS: CONDENSING";
+                } else {
+                    statusText.innerText = "WAITING FOR HAND...";
+                    targetScale = 1;
+                }
+            });
+
+            const camera = new Camera(videoElement, {
+                onFrame: async () => { await hands.send({ image: videoElement }); },
+                width: 640, height: 480
+            });
+            camera.start();
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            currentScale += (targetScale - currentScale) * 0.06;
+
+            // 1. 星河与雪花动态
+            galaxyPoints.scale.set(currentScale, currentScale, currentScale);
+            galaxyPoints.material.size = 1.5 + (currentScale * 3.0); 
+            galaxyPoints.rotation.y += 0.001 * (1.0 / currentScale); 
+            galaxyPoints.material.opacity = 0.1 + (1 / currentScale) * 0.4;
+
+            // 2. 羽毛球动态清晰度优化
+            const s = currentScale * 0.75;
+            shuttlecockGroup.scale.set(s, s, s);
+            
+            // 关键：根据缩放比例动态调整羽毛球粒子大小，防止放大后变虚
+            // 基础大小随缩放适度增加，但保持精细感
+            shuttlecockMaterial.size = 0.8 + (currentScale * 0.4);
+            headMaterial.size = 1.2 + (currentScale * 0.6);
+
+            shuttlecockGroup.rotation.y += 0.005;
+            
+            const time = Date.now() * 0.001;
+            shuttlecockGroup.position.y = Math.sin(time * 0.5) * 15;
+
+            renderer.render(scene, camera);
+        }
+
+        document.getElementById('startBtn').addEventListener('click', () => {
+            document.getElementById('loader').style.opacity = '0';
+            setTimeout(() => document.getElementById('loader').style.display = 'none', 800);
+            initScene();
+            initHandTracking();
+            animate();
+        });
+    </script>
+</body>
+</html>
